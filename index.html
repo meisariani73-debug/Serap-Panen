@@ -1,0 +1,81 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Serap Panen</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Bricolage+Grotesque:wght@700&display=swap">
+<style>
+:root{--bg:#0f2a20;--panel:#f6f8ef;--ink:#14241c;--leaf:#2f7d4f;--lime:#c6e65a;--tom:#d6452f;--gold:#e8ad2e}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#eef5e8;font:16px/1.5 "Atkinson Hyperlegible",sans-serif}
+header,main{max-width:1100px;margin:auto;padding:16px}h1{font:700 clamp(2.4rem,8vw,4.6rem)/1 "Bricolage Grotesque",sans-serif;margin:12px 0;color:var(--lime)}
+h2{margin:0 0 8px}#map{height:430px;border-radius:18px;border:3px solid var(--lime);color:var(--ink)}
+.flow{stroke-dasharray:10 12;animation:f 1s linear infinite}@keyframes f{to{stroke-dashoffset:-22}}@media(prefers-reduced-motion:reduce){.flow{animation:none}}
+.stats{display:flex;flex-wrap:wrap;gap:28px;margin:18px 0}.stats b{display:block;font:700 2.2rem "Bricolage Grotesque",sans-serif;color:var(--lime)}
+.bar{display:flex;height:34px;border-radius:17px;overflow:hidden;background:#24473a}.bar i{transition:width .7s}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:16px;margin-top:18px}
+section{background:var(--panel);color:var(--ink);border-radius:14px;padding:16px}
+input,select,button{font:inherit;width:100%;min-height:44px;margin:4px 0;padding:6px 10px;border-radius:8px;border:2px solid #b8c6ae}
+button{background:var(--leaf);border-color:var(--leaf);color:#fff;font-weight:700;cursor:pointer}
+.item{border-top:1px solid #cdd8c5;padding:8px 0}:focus-visible{outline:3px solid var(--gold)}#msg{color:var(--gold);min-height:1.5em;font-weight:700}
+</style></head><body>
+<header><h1>Serap Panen</h1><p>Panen yang tidak masuk pasar utama, dipertemukan dengan pengolah yang memang membutuhkannya.</p>
+<p id="mode"></p><div id="auth"></div><p id="msg" role="status"></p></header>
+<main><div id="map"></div><p>Lokasi bersifat ilustratif. Garis menunjukkan pasangan yang disetujui, bukan rute jalan.</p>
+<div class="stats" id="stats"></div><div class="bar" id="bar" aria-hidden="true"></div><p id="legend"></p><div class="grid" id="app"></div></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script>
+const LOC={Lembang:[-6.812,107.618],Cisarua:[-6.812,107.545],Parongpong:[-6.818,107.585],Ngamprah:[-6.843,107.515]};
+const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const sb=window.SUPABASE_URL?supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY):null;
+let rows=[],user=null,map,layer;
+const demo=[
+{id:"d1",jenis:"d",data:{nama:"Pengolah Saus Contoh",lok:"Ngamprah",kom:"Tomat",vol:300}},
+{id:"p1",jenis:"p",data:{nama:"Kelompok Tani A",lok:"Lembang",kom:"Tomat",vol:1200,b:20}},
+{id:"p2",jenis:"p",data:{nama:"Kelompok Tani B",lok:"Cisarua",kom:"Tomat",vol:800,b:25}}];
+const say=t=>$("msg").textContent=t;
+async function load(){
+ if(!sb){try{rows=JSON.parse(localStorage.getItem("serap"))||demo.slice()}catch{rows=demo.slice()}}
+ else if(user){const r=await sb.from("entri").select("*").order("created_at");if(r.error)return say("Gagal memuat: "+r.error.message);rows=r.data}else rows=[];
+ draw()}
+async function save(row,isNew){
+ if(!sb){if(isNew)rows.push({id:"x"+Date.now(),...row});try{localStorage.setItem("serap",JSON.stringify(rows))}catch{say("Peramban tidak bisa menyimpan data.")}}
+ else{const r=isNew?await sb.from("entri").insert(row).select():await sb.from("entri").update({data:row.data}).eq("id",row.id).select();
+  if(r.error||!r.data.length)return say("Tidak tersimpan. Pastikan Anda anggota terdaftar dan pemilik data.")}
+ say("Tersimpan.");await load()}
+const of=j=>rows.filter(r=>r.jenis===j),find=id=>rows.find(r=>r.id===id);
+const used=d=>of("m").filter(m=>m.data.d===d.id).reduce((a,m)=>a+(m.data.s?m.data.s.ok:m.data.q),0);
+function offers(){const left=new Map(of("d").map(d=>[d.id,d.data.vol-used(d)])),out=[];
+ of("p").forEach(p=>{if(of("m").some(m=>m.data.p===p.id))return;const d=of("d").find(d=>d.data.kom===p.data.kom&&left.get(d.id)>0);if(!d)return;
+  const q=Math.min(left.get(d.id),Math.round(p.data.vol*p.data.b/100));if(q>0){out.push({p,d,q});left.set(d.id,left.get(d.id)-q)}});return out}
+const sel=(id,a)=>`<select id="${id}" aria-label="${id==="kom"?"Komoditas":"Lokasi"}">${a.map(x=>`<option>${x}</option>`).join("")}</select>`;
+const inp=(id,l,n)=>`<input id="${id}" aria-label="${l}" placeholder="${l}" ${n?'type="number" min="0"':""}>`;
+const card=(t,h)=>`<section><h2>${t}</h2>${h}</section>`;
+function draw(){
+ const s=of("m").filter(m=>m.data.s).map(m=>m.data.s),sum=k=>s.reduce((a,x)=>a+x[k],0),A=sum("a"),B=sum("bb"),C=sum("c"),ok=sum("ok"),all=A+B+C;
+ $("stats").innerHTML=[["Panen direncanakan",of("p").reduce((a,p)=>a+p.data.vol,0)],["Permintaan pengolah",of("d").reduce((a,d)=>a+d.data.vol,0)],["Kelas B diterima",ok]].map(x=>`<div><b>${x[1].toLocaleString("id-ID")} kg</b>${x[0]}</div>`).join("");
+ $("bar").innerHTML=all?[[A,"#2f7d4f"],[ok,"#e8ad2e"],[B-ok,"#9aa894"],[C,"#d6452f"]].map(x=>`<i style="width:${x[0]/all*100}%;background:${x[1]}"></i>`).join(""):"";
+ $("legend").textContent=all?`Kelas A ${A} kg (hijau), B diterima ${ok} kg (kuning), B tanpa saluran ${B-ok} kg (abu), C ${C} kg (merah)`:"Aliran hasil panen muncul setelah sortasi dicatat.";
+ layer.clearLayers();
+ rows.filter(r=>r.jenis!=="m").forEach((r,i)=>{const c=LOC[r.data.lok],j=[c[0]+(i%3)*.002,c[1]+(i%2)*.002];r.pos=j;
+  L.circleMarker(j,{radius:11,color:"#fff",fillOpacity:1,fillColor:r.jenis==="d"?"#d6452f":"#2f7d4f"}).bindTooltip(esc(r.data.nama)+" ("+esc(r.data.kom)+")").addTo(layer)});
+ of("m").forEach(m=>{const p=find(m.data.p),d=find(m.data.d);if(p&&d)L.polyline([p.pos,d.pos],{color:"#c98a00",weight:4,className:"flow"}).addTo(layer)});
+ if(sb&&!user){$("app").innerHTML=card("Masuk untuk melihat data","Gunakan akun anggota pada formulir di atas.");return}
+ const form=(j,t,extra)=>card(t,inp(j+"nama","Nama")+sel(j+"lok",Object.keys(LOC))+sel(j+"kom",["Tomat","Paprika"])+inp(j+"vol","Volume (kg)",1)+extra+`<button data-add="${j}">Simpan</button>`);
+ $("app").innerHTML=form("d","Permintaan pengolah","")+form("p","Rencana panen",inp("pb","Perkiraan kelas B (%)",1))+
+ card("Pencocokan",offers().map((o,i)=>`<div class="item">${esc(o.p.data.nama)} ke ${esc(o.d.data.nama)}: ${o.q} kg<button data-ok="${i}">Setujui</button></div>`).join("")||"Belum ada usulan baru.")+
+ card("Sortasi",of("m").map(m=>`<div class="item">${esc(find(m.data.p)?.data.nama||"")}, komitmen ${m.data.q} kg`+(m.data.s?`<br>Diterima ${m.data.s.ok} kg`:inp("a"+m.id,"Kelas A (kg)",1)+inp("b"+m.id,"Kelas B (kg)",1)+inp("c"+m.id,"Kelas C (kg)",1)+`<button data-sort="${m.id}">Simpan sortasi</button>`)+"</div>").join("")||"Setujui pasangan terlebih dahulu.")}
+document.addEventListener("click",async e=>{const t=e.target.dataset,v=i=>$(i).value.trim(),n=i=>v(i)===""?NaN:+v(i);
+ if(t.add){const j=t.add,d={nama:v(j+"nama"),lok:v(j+"lok"),kom:v(j+"kom"),vol:n(j+"vol")};if(j==="p")d.b=n("pb");
+  if(!d.nama||!(d.vol>0)||(j==="p"&&!(d.b>=0&&d.b<=100)))return say("Lengkapi isian dengan angka yang wajar.");await save({jenis:j,data:d},true)}
+ if(t.ok){const o=offers()[t.ok];await save({jenis:"m",data:{p:o.p.id,d:o.d.id,q:o.q}},true)}
+ if(t.sort){const m=find(t.sort),a=n("a"+m.id),b=n("b"+m.id),c=n("c"+m.id);if(!(a>=0&&b>=0&&c>=0&&a+b+c>0))return say("Isi ketiga kelas, tulis 0 jika tidak ada.");
+  await save({id:m.id,data:{...m.data,s:{a,bb:b,c,ok:Math.min(b,m.data.q)}}},false)}
+ if(t.auth){if(t.auth==="out")await sb.auth.signOut();else{const c={email:v("em"),password:v("pw")};const r=t.auth==="in"?await sb.auth.signInWithPassword(c):await sb.auth.signUp(c);
+  if(r.error)return say(r.error.message);if(t.auth==="up")say("Akun dibuat. Cek email, lalu minta admin mendaftarkan Anda sebagai anggota.")}}});
+function authUI(){$("auth").innerHTML=!sb?"":user?`${esc(user.email)} <button data-auth="out">Keluar</button>`:`<input id="em" type="email" placeholder="Email" aria-label="Email"><input id="pw" type="password" placeholder="Kata sandi" aria-label="Kata sandi"><button data-auth="in">Masuk</button><button data-auth="up">Daftar</button>`;
+ $("mode").textContent=sb?"":"Mode demo: data contoh, tersimpan hanya di peramban ini, tanpa login."}
+map=L.map("map",{scrollWheelZoom:false}).setView([-6.825,107.57],12);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:"&copy; OpenStreetMap contributors"}).addTo(map);
+layer=L.layerGroup().addTo(map);authUI();
+if(sb)sb.auth.onAuthStateChange((_,s)=>{user=s?.user||null;authUI();setTimeout(load)});else load();
+</script></body></html>
